@@ -1,0 +1,10 @@
+route:
+  map:
+    tile-directory: staticFile/tiles
+    tile-format: png
+    tile-attribution: "Made with Natural Earth"
+    center: [35.0, 105.0]
+    zoom: 5
+    max-zoom: 12
+    tile-max-native-zoom: 12
+    tile-parent-fallback: true

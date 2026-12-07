@@ -1,0 +1,50 @@
+spring:
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+
+server:
+  port: ${PORT:8080}
+  compression:
+    enabled: true
+    mime-types: application/json,application/geo+json,text/html,text/css,application/javascript
+
+route:
+  graphhopper:
+    osm-path: ""
+    cache-directory: ""
+    storage: RAM_STORE
+    min-network-size: 200
+    places-path: ""
+    price-per-km: 0.65
+    toll-per-km: 0.45
+    carbon-kg-per-km: 0.18
+    risk-per-km: 0.01
+  network:
+    road: ""
+    rail: ""
+    air: ""
+    water: ""
+    transfers: ""
+    demo-when-empty: true
+  map:
+    tile-url: ""
+    tile-directory: ""
+    tile-format: png
+    tile-attribution: ""
+    overlay-path: ""
+    center: [35.0, 105.0]
+    zoom: 5
+    max-zoom: 19
+  search:
+    max-stops: 20
+    max-areas: 30
+    max-area-vertices: 10000
+    max-visited-states: 750000
+    timeout-ms: 8000
+    concurrent-searches: 4
+    default-snap-km:
+      ROAD: 5
+      RAIL: 35
+      AIR: 100
+      WATER: 40

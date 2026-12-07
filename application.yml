@@ -1,0 +1,75 @@
+# External runtime settings. Paths are relative to the project root when launched from there.
+server:
+  address: ${BIND_ADDRESS:127.0.0.1}
+  port: ${PORT:18080}
+
+route:
+  graphhopper:
+    osm-path: staticFile/osm/china-261111.osm.pbf
+    cache-directory: staticFile/graph-cache
+    storage: RAM_STORE
+    min-network-size: 200
+    landmarks-enabled: true
+    avoid-highways-landmarks-enabled: true
+    distance-landmarks-enabled: true
+    snap-search-rings: 40
+    places-path: staticFile/places.geojson
+    extra-places-path: staticFile/network/osm-places.geojson.gz
+    elevation:
+      provider: cgiar
+      cache-directory: staticFile/elevation/cgiar
+      interpolate: true
+      sampling-meters: 90
+    example-stop-ids: [city-shanghai, city-jiaxing, city-hangzhou]
+    # Planning assumptions, in CNY, kg of CO2, and risk units per kilometre.
+    price-per-km: 0.65
+    toll-per-km: 0.45
+    carbon-kg-per-km: 0.18
+    risk-per-km: 0.01
+    risk-by-road-class:
+      motorway: 0.007
+      trunk: 0.009
+      unclassified: 0.02
+      track: 0.05
+  network:
+    road: ""
+    rail: staticFile/network/rail.ndjson.gz
+    air: staticFile/network/air.ndjson.gz
+    water: staticFile/network/water.ndjson.gz
+    transfers: staticFile/network/transfers.ndjson.gz
+    demo-when-empty: false
+    example-stop-ids:
+      RAIL: [osm-rail-station-n1880719610, osm-rail-station-n7735515019]
+      AIR: [osm-air-station-w179987291, osm-air-station-w292809708]
+      WATER: [osm-water-station-n530695728, osm-water-station-n530696825]
+  map:
+    tile-url: "/api/map/tiles/{z}/{x}/{y}.png?v=20261115"
+    tile-directory: staticFile/tiles
+    tile-format: png
+    tile-attribution: "Made with Natural Earth"
+    overlay-path: ""
+    water-areas-path: staticFile/network/water-areas-full.ndjson.gz
+    center: [35.0, 105.0]
+    zoom: 5
+    max-zoom: 12
+    tile-max-native-zoom: 12
+    tile-parent-fallback: true
+  open-water:
+    ocean-areas-path: staticFile/network/ocean-areas-osm.ndjson.gz
+    min-grid-km: 0.025
+    max-grid-km: 2
+    search-margin-km: 120
+    speed-kmh: 25
+    price-per-km: 0.35
+    carbon-kg-per-km: 0.085
+    risk-per-km: 0.015
+  search:
+    max-visited-states: 4000000
+    timeout-ms: 20000
+    concurrent-searches: 2
+    require-marked-waterways: true
+    default-snap-km:
+      WATER: 5
+    mixed-station-candidates: 2
+    max-road-connector-km: 3
+    transfer-minutes: 8

@@ -1,0 +1,8 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"id":"rd-sh","name":"上海"},"geometry":{"type":"Point","coordinates":[121.4737,31.2304]}},
+    {"type":"Feature","properties":{"id":"rd-nj","name":"南京"},"geometry":{"type":"Point","coordinates":[118.7969,32.0603]}},
+    {"type":"Feature","properties":{"id":"rd-sh-nj","from":"rd-sh","to":"rd-nj","km":301,"minutes":201,"price":141.47,"carbonKg":48.76,"risk":4.82,"bidirectional":true,"edgeClass":"expressway","tags":["HIGHWAY","TOLL"]},"geometry":{"type":"LineString","coordinates":[[121.4737,31.2304],[118.7969,32.0603]]}}
+  ]
+}

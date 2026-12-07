@@ -1,0 +1,10 @@
+{
+  "stops": [
+    { "nodeId": "city-shanghai" },
+    { "nodeId": "city-jiaxing" },
+    { "nodeId": "city-hangzhou" }
+  ],
+  "modes": ["ROAD"],
+  "objective": "FASTEST",
+  "alternatives": 1
+}

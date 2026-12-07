@@ -1,0 +1,11 @@
+backend/target/
+frontend/node_modules/
+frontend/dist/
+dist/
+config/application-local.yml
+*.log
+.idea/
+.vscode/
+/staticFile/
+__pycache__/
+/offline-map/work/

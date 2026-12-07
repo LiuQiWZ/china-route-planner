@@ -1,0 +1,52 @@
+{
+  "stops": [
+    {
+      "nodeId": "rd-sh"
+    },
+    {
+      "nodeId": "rd-nj"
+    },
+    {
+      "nodeId": "rd-wh"
+    }
+  ],
+  "modes": [
+    "ROAD"
+  ],
+  "objective": "FASTEST",
+  "alternatives": 2,
+  "avoidAreas": [
+    {
+      "name": "示例软规避区",
+      "policy": "PENALIZE",
+      "modes": [
+        "ROAD"
+      ],
+      "penalty": 50,
+      "rings": [
+        [
+          [
+            117,
+            31.6
+          ],
+          [
+            117.5,
+            31.6
+          ],
+          [
+            117.5,
+            32.1
+          ],
+          [
+            117,
+            32.1
+          ],
+          [
+            117,
+            31.6
+          ]
+        ]
+      ]
+    }
+  ]
+}

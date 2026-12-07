@@ -1,0 +1,11 @@
+{
+  "type": "FeatureCollection",
+  "features": [{
+    "type": "Feature",
+    "properties": { "name": "合肥附近演示规避区", "policy": "BLOCK" },
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [[[116.95,31.55],[117.50,31.55],[117.50,32.10],[116.95,32.10],[116.95,31.55]]]
+    }
+  }]
+}
