@@ -91,6 +91,13 @@ function acceptPoint() {
   open.value = false
 }
 
+function clearInput() {
+  emit('change', { input: '', place: null, position: null })
+  suggestions.value = []
+  open.value = false
+  document.getElementById(inputId.value)?.focus()
+}
+
 function keydown(event) {
   if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape' && shown.value) {
@@ -115,7 +122,6 @@ function keydown(event) {
     else if (suggestions.value.length) select(suggestions.value[Math.max(0, active.value)])
   }
 }
-
 </script>
 
 <template>
@@ -126,11 +132,11 @@ function keydown(event) {
         <label :for="inputId">{{ title }}</label>
         <div v-if="kind === 'via'" class="stop-actions">
           <button v-if="index > 1" class="icon-button" type="button" :title="'上移' + title"
-            :aria-label="'上移' + title" @click="emit('reorder', -1)"><ArrowUp :size="15" aria-hidden="true" /></button>
+            :aria-label="'上移' + title" @click="emit('reorder', -1)"><ArrowUp :size="14" aria-hidden="true" /></button>
           <button v-if="index < total - 2" class="icon-button" type="button" :title="'下移' + title"
-            :aria-label="'下移' + title" @click="emit('reorder', 1)"><ArrowDown :size="15" aria-hidden="true" /></button>
-          <button class="icon-button" type="button" :title="'删除' + title"
-            :aria-label="'删除' + title" @click="emit('remove')"><X :size="15" aria-hidden="true" /></button>
+            :aria-label="'下移' + title" @click="emit('reorder', 1)"><ArrowDown :size="14" aria-hidden="true" /></button>
+          <button class="icon-button danger-hover" type="button" :title="'删除' + title"
+            :aria-label="'删除' + title" @click="emit('remove')"><X :size="14" aria-hidden="true" /></button>
         </div>
       </div>
       <div class="point-input" :class="{ focused: picking, invalid: error }">
@@ -140,16 +146,18 @@ function keydown(event) {
           :aria-invalid="!!error" :aria-describedby="error ? inputId + '-error' : undefined"
           @focus="open = true" @blur="open = false" @keydown="keydown"
           @input="open = true; emit('change', { input: $event.target.value, place: null, position: null })">
-        <button :id="'pick-' + inputId" class="icon-button" type="button" :title="'地图选择' + title"
-          :aria-label="'地图选择' + title" :aria-pressed="picking" :disabled="disabled" @click="emit('pick')"><Crosshair :size="17" aria-hidden="true" /></button>
+        <button v-if="stop.input && !disabled" class="clear-stop" type="button" :title="'清空' + title" :aria-label="'清空' + title"
+          @mousedown.prevent @click="clearInput"><X :size="14" aria-hidden="true" /></button>
+        <button :id="'pick-' + inputId" class="icon-button pick-button" type="button" :title="'地图选择' + title"
+          :aria-label="'地图选择' + title" :aria-pressed="picking" :disabled="disabled" @click="emit('pick')"><Crosshair :size="16" aria-hidden="true" /></button>
       </div>
       <p v-if="error" :id="inputId + '-error'" class="field-error">{{ error }}</p>
       <div v-if="stop.location && !error" class="stop-location" role="status">
         <p v-if="stop.location.loading">正在识别附近地名…</p>
         <p v-else-if="stop.location.failed">地名暂不可用，已保留坐标。</p>
         <template v-else-if="road || nearby">
-          <p v-if="road"><MapPin :size="13" aria-hidden="true" /><span>附近道路 <strong>{{ roadText }}</strong><small>距选点 {{ distance(road.distanceKm) }}</small></span></p>
-          <p v-if="nearby"><MapPin :size="13" aria-hidden="true" /><span>{{ placeType }} <strong>{{ nearby.name }}</strong><small>距选点 {{ distance(nearby.distanceKm) }}</small></span></p>
+          <p v-if="road"><MapPin :size="12" aria-hidden="true" /><span>附近道路 <strong>{{ roadText }}</strong><small>距选点 {{ distance(road.distanceKm) }}</small></span></p>
+          <p v-if="nearby"><MapPin :size="12" aria-hidden="true" /><span>{{ placeType }} <strong>{{ nearby.name }}</strong><small>距选点 {{ distance(nearby.distanceKm) }}</small></span></p>
         </template>
         <p v-else>附近暂无可识别地名，已保留坐标。</p>
       </div>
@@ -159,7 +167,9 @@ function keydown(event) {
             @pointerdown.prevent @click="acceptPoint"><Crosshair :size="15" aria-hidden="true" /><span>使用坐标 {{ coordText(coordinates) }}</span></li>
           <li v-for="(place, i) in suggestions" :id="listId + '-' + i" :key="place.id" role="option"
             :aria-selected="i === active" @pointerdown.prevent @click="select(place)">
-            <Search :size="14" aria-hidden="true" /><span>{{ place.name || place.id }}</span><small>{{ MODES[place.mode].name }}</small>
+            <Search :size="14" aria-hidden="true" />
+            <span>{{ place.name || place.id }}</span>
+            <small class="place-mode-tag" :style="{ '--mode-color': MODES[place.mode]?.color }">{{ MODES[place.mode]?.name }}</small>
           </li>
         </ul>
         <p v-else role="status">{{ failure || (pending ? '正在查找节点…' : '未找到地点。可输入经度、纬度，或在地图上选点。') }}</p>

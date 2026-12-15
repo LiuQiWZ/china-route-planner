@@ -1,11 +1,16 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { ArrowDownUp, ArrowRight, ChevronDown, LoaderCircle, Map, Plus, RotateCcw, Route, ScanLine, Shield, Trash2, Upload } from '@lucide/vue'
+import {
+  AlertTriangle, ArrowDownUp, ArrowRight, ChevronDown, ChevronRight, Clock3,
+  Leaf, LoaderCircle, Map, MapPinned, Minimize2, PanelLeftClose, PanelLeftOpen,
+  Plus, Presentation, RefreshCw, RotateCcw, Route, ScanLine, Shield,
+  SlidersHorizontal, Sparkles, Trash2, Upload, Wallet,
+} from '@lucide/vue'
 import AdvancedOptions from './AdvancedOptions.vue'
 import RouteMap from './RouteMap.vue'
 import RouteResult from './RouteResult.vue'
 import StopInput from './StopInput.vue'
-import { api, areaFeatures, coordText, count, DEMOS, MODES, OBJECTIVES, readPoint, stopTitle, TRANSPORT } from './domain'
+import { api, areaFeatures, coordText, count, DEMOS, duration, MODES, OBJECTIVES, readPoint, stopTitle, TRANSPORT } from './domain'
 
 const config = ref(null)
 const overview = ref(null)
@@ -14,6 +19,7 @@ const result = shallowRef(null)
 const error = ref('')
 const areaError = ref('')
 const loading = ref(false)
+const stale = ref(false)
 const active = ref(0)
 const selectedSegment = ref(null)
 const segmentFocusVersion = ref(0)
@@ -29,6 +35,10 @@ const fileInput = ref()
 const mapRegion = ref()
 const invalidStop = ref(null)
 const showData = ref(false)
+const panelTab = ref('plan')
+const panelCollapsed = ref(false)
+const demoMode = ref(false)
+const advancedOpen = ref(false)
 let nextKey = 0
 let planning
 
@@ -67,12 +77,49 @@ const stopNames = computed(() => stops.value.map(({ location }) => {
   return name ? name + '附近' : ''
 }))
 
+const frozenStopNames = ref([])
+watch([result, stopNames, stale], () => {
+  if (result.value && !stale.value) frozenStopNames.value = [...stopNames.value]
+}, { immediate: true })
+const displayedStopNames = computed(() => stale.value ? frozenStopNames.value : stopNames.value)
+
+const currentRoute = computed(() => result.value?.routes?.[active.value] || null)
+const demoMoney = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 })
+const demoOriginTitle = computed(() => {
+  const s = currentRoute.value?.stops?.[0]
+  return displayedStopNames.value?.[s?.index] || s?.name || s?.nodeId || '起点'
+})
+const demoDestTitle = computed(() => {
+  const s = currentRoute.value?.stops?.at(-1)
+  return displayedStopNames.value?.[s?.index] || s?.name || s?.nodeId || '终点'
+})
+
+const advancedCount = computed(() => {
+  let total = 0
+  for (const [key, val] of Object.entries(form.constraints)) {
+    if (val === '' || val == null || val === false) continue
+    if (!elevation.value && key === 'maxSlopePercent') continue
+    if (!modes.value.includes('WATER') && ['requireNavigableWater', 'draftM'].includes(key)) continue
+    if (osmRoad.value && ['requireAccessible', 'hazardousCargo', 'draftM', 'emissionClass', 'maxTransfers', 'excludedOperators'].includes(key)) continue
+    total++
+  }
+  for (const key of ['transferPenalty', 'snapPenaltyPerKm', 'maxAlternativeOverlap', 'classMultipliers']) {
+    if (form[key] !== '' && form[key] != null) total++
+  }
+  if (elevation.value && form.ascentPenaltyPer100M !== '' && form.ascentPenaltyPer100M != null) total++
+  if (!osmRoad.value && form.snapCandidatesPerMode !== '' && form.snapCandidatesPerMode != null) total++
+  for (const mapObj of [form.modeMultipliers, form.timeMultipliers, form.snapRadiusKm]) {
+    total += Object.values(mapObj).filter(v => v !== '' && v != null).length
+  }
+  return total
+})
+
+const customWeightFields = [['minutes', '时间'], ['km', '距离'], ['price', '费用'], ['carbonKg', '碳排'], ['risk', '风险']]
+
 watch([routingStops, modes, objective, alternatives, form, areas], () => {
   planning?.abort()
   loading.value = false
-  result.value = null
-  active.value = 0
-  selectedSegment.value = null
+  stale.value = Boolean(result.value)
   error.value = ''
   invalidStop.value = null
 }, { deep: true, flush: 'sync' })
@@ -96,6 +143,28 @@ function selectSegment(index, focus = true) {
 function clearSegment() {
   selectedSegment.value = null
   fitVersion.value++
+}
+
+function toggleDemoMode() {
+  if (!demoMode.value) cancelPick()
+  showData.value = false
+  advancedOpen.value = false
+  demoMode.value = !demoMode.value
+  nextTick(() => { fitVersion.value++ })
+}
+
+function exitDemoTo(tab = 'result') {
+  demoMode.value = false
+  panelCollapsed.value = false
+  panelTab.value = tab
+  nextTick(() => { fitVersion.value++ })
+}
+
+function handleEscape() {
+  if (advancedOpen.value) advancedOpen.value = false
+  else if (picking.value) cancelPick()
+  else if (showData.value) showData.value = false
+  else if (demoMode.value) toggleDemoMode()
 }
 
 async function load() {
@@ -262,7 +331,32 @@ async function importAreas(event) {
   }
 }
 
+function resetAdvanced() {
+  const fresh = freshOptions()
+  form.constraints = fresh.constraints
+  form.modeMultipliers = fresh.modeMultipliers
+  form.timeMultipliers = fresh.timeMultipliers
+  form.snapRadiusKm = fresh.snapRadiusKm
+  form.classMultipliers = ''
+  form.snapCandidatesPerMode = ''
+  form.maxAlternativeOverlap = ''
+  form.transferPenalty = ''
+  form.snapPenaltyPerKm = ''
+  form.ascentPenaltyPer100M = ''
+  if (objective.value === 'CUSTOM') form.weights = fresh.weights
+}
+
 function reset() {
+  planning?.abort()
+  loading.value = false
+  result.value = null
+  stale.value = false
+  error.value = ''
+  invalidStop.value = null
+  active.value = 0
+  selectedSegment.value = null
+  panelTab.value = 'plan'
+  advancedOpen.value = false
   cancelPick()
   areas.value = []
   areaError.value = ''
@@ -335,6 +429,8 @@ async function plan(fromForm = false) {
     error.value = err.message
     if (err.stopKey != null) {
       invalidStop.value = { key: err.stopKey, message: err.message }
+      panelTab.value = 'plan'
+      panelCollapsed.value = false
       await nextTick()
       document.getElementById('stop-' + err.stopKey)?.focus()
     }
@@ -343,16 +439,18 @@ async function plan(fromForm = false) {
   planning?.abort()
   const task = new AbortController()
   planning = task
-  result.value = null
-  selectedSegment.value = null
   loading.value = true
+  panelTab.value = 'result'
+  panelCollapsed.value = false
   try {
     const response = await api('/api/routes', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal: task.signal,
     })
     if (!task.signal.aborted) {
       result.value = response
+      stale.value = false
       active.value = 0
+      selectedSegment.value = null
       fitVersion.value++
     }
   } catch (err) {
@@ -369,142 +467,267 @@ async function plan(fromForm = false) {
 </script>
 
 <template>
-  <div class="app-shell" @keydown.esc="cancelPick(); showData = false">
+  <div class="app-shell" @keydown.esc="handleEscape">
     <a class="skip-link" href="#route-workspace">跳到路线规划</a>
     <header class="topbar">
       <div class="identity">
-        <span class="brand-icon" aria-hidden="true"><Route :size="23" :stroke-width="2" /></span>
-        <h1>多式联运路径规划</h1>
-      </div>
-      <div class="dataset-wrap">
-        <button class="dataset-chip" type="button" :class="{ demo, offline: !available.length }" :aria-expanded="showData" @click="showData = !showData">
-          <i aria-hidden="true"></i>{{ demo ? '演示数据' : hasOsmRoad ? 'OSM 公路已接入' : available.length ? '已配置路网' : configError ? '后端未连接' : config ? '路网未配置' : '连接中' }}<ChevronDown :size="15" aria-hidden="true" />
-        </button>
-        <div v-if="showData" class="dataset-popover">
-          <strong>数据来源</strong>
-          <p v-if="demo">当前线路、费用与碳排均来自内置演示路网。</p>
-          <p v-else-if="hasOsmRoad">公路由 GraphHopper 读取 OpenStreetMap 数据。{{ config.network.elevation ? '已接入高程。' : '' }}{{ available.length > 1 ? '其他方式使用已加载的站点和线路。' : '' }}</p>
-          <p v-else>{{ available.length ? '当前使用配置文件指定的路网。' : '等待后端加载可用的路网。' }}</p>
-          <p v-if="available.length">{{ count(config.network.nodes) }} 个节点 · {{ count(config.network.edges) }} 条图边</p>
+        <span class="brand-icon" aria-hidden="true"><Route :size="18" :stroke-width="2.1" /></span>
+        <div class="identity-copy">
+          <h1>多式联运路径规划</h1>
+          <span class="identity-sub">China Multimodal Route Console</span>
         </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="dataset-wrap">
+          <button class="dataset-chip" type="button" :class="{ demo, offline: !available.length }" :aria-expanded="showData" @click="showData = !showData">
+            <i aria-hidden="true"></i>
+            <span>{{ demo ? '演示数据' : hasOsmRoad ? 'OSM 公路已接入' : available.length ? '已配置路网' : configError ? '后端未连接' : config ? '路网未配置' : '连接中' }}</span>
+            <ChevronDown :size="14" aria-hidden="true" />
+          </button>
+          <div v-if="showData" class="dataset-popover">
+            <strong>数据来源</strong>
+            <p v-if="demo">当前线路、费用与碳排均来自内置演示路网。</p>
+            <p v-else-if="hasOsmRoad">公路由 GraphHopper 读取 OpenStreetMap 数据。{{ config.network.elevation ? '已接入高程。' : '' }}{{ available.length > 1 ? '其他方式使用已加载的站点和线路。' : '' }}</p>
+            <p v-else>{{ available.length ? '当前使用配置文件指定的路网。' : '等待后端加载可用的路网。' }}</p>
+            <p v-if="available.length" class="dataset-stats">{{ count(config.network.nodes) }} 个节点 · {{ count(config.network.edges) }} 条图边</p>
+          </div>
+        </div>
+
+        <button type="button" class="demo-toggle" :aria-pressed="demoMode" @click="toggleDemoMode">
+          <Minimize2 v-if="demoMode" :size="15" aria-hidden="true" />
+          <Presentation v-else :size="15" aria-hidden="true" />
+          <span>{{ demoMode ? '退出演示' : '纯净演示' }}</span>
+        </button>
       </div>
     </header>
 
-    <main id="route-workspace" class="workspace" tabindex="-1">
-      <form class="sidebar" autocomplete="off" @submit.prevent="plan(true)">
-        <div class="sidebar-title">
-          <h2>规划行程</h2>
-          <div class="sidebar-title-actions">
-            <button v-if="demo || selectedExample.length" type="button" class="text-button" @click="loadExample">{{ demo ? '载入示例' : '载入' + MODES[modes[0]].name + '示例' }}</button>
-            <a class="text-button map-jump" href="#route-map-workspace"><Map :size="15" aria-hidden="true" /> 地图</a>
-          </div>
-        </div>
-        <div class="sidebar-content">
-          <div v-if="configError" class="inline-error" role="alert">
-            {{ configError }} <button class="text-button" type="button" @click="load">重试</button>
-          </div>
-          <p v-else-if="config && !available.length" class="inline-error">请在后端配置文件中填写路网路径。</p>
-          <section class="form-section">
-            <div class="section-heading">
-              <h3>交通方式</h3>
-              <label class="switch-label">
-                <input type="checkbox" :checked="multimodal" :disabled="available.length < 2" @change="toggleMultimodal">
-                <span class="switch" aria-hidden="true"></span>允许换乘
-              </label>
-            </div>
-            <div class="mode-options">
-              <button v-for="mode in TRANSPORT" :key="mode" type="button" :disabled="!available.includes(mode)"
-                :aria-pressed="modes.includes(mode)" :title="available.includes(mode) ? undefined : MODES[mode].name + '路网未配置'" @click="toggleMode(mode)">
-                <component :is="MODES[mode].icon" :size="18" :stroke-width="1.8" aria-hidden="true" />{{ MODES[mode].name }}
-              </button>
-            </div>
-            <p v-if="available.length > 0 && available.length < TRANSPORT.length" class="mode-note">灰色方式需配置对应路网。</p>
-            <p v-if="modes.includes('AIR') && !demo" class="mode-note">航空按机场间直线规划。</p>
-            <p v-if="openWater && modes.includes('WATER')" class="mode-note">可直接在海面或河面选点，路径会绕开陆地、岛屿和规避区。</p>
-            <p v-if="strictWater && modes.includes('WATER')" class="mode-note">水路沿已标注航道和渡轮线规划。请选择码头或靠近航道的点。</p>
-          </section>
-
-          <section class="form-section">
-            <div class="section-heading">
-              <h3>停靠点 <small v-if="waypointCount" class="stop-count">{{ waypointCount }} 个途经点</small></h3>
-              <button type="button" class="icon-button reverse-route" aria-label="反转行程" title="反转行程"
-                :disabled="!stops.some(stop => stop.input.trim())" @click="reverseStops"><ArrowDownUp :size="17" aria-hidden="true" /></button>
-            </div>
-            <div class="stop-list">
-              <StopInput v-for="(stop, index) in stops" :key="stop.key" :stop="stop" :index="index" :total="stops.length"
-                :modes="modes" :disabled="!available.length" :picking="picking === String(stop.key)"
-                :error="invalidStop?.key === stop.key ? invalidStop.message : ''"
-                @change="Object.assign(stop, $event)" @locate="stop.location = $event" @pick="selectOnMap(stop.key)" @reorder="moveStop(index, $event)"
-                @remove="picking === String(stop.key) && cancelPick(); stops.splice(index, 1)" />
-            </div>
-            <button type="button" class="text-button add-point" :disabled="!available.length || stops.length >= capStops" @click="addStop"><Plus :size="16" aria-hidden="true" /> 添加途经点</button>
-            <fieldset v-if="modes.length > 1" class="leg-modes">
-              <legend>分程交通方式</legend>
-              <label v-for="(stop, index) in legStops" :key="stop.key" class="leg-mode">
-                <span>{{ stopTitle(index, stops.length) }} → {{ stopTitle(index + 1, stops.length) }}</span>
-                <select v-model="stop.incomingMode">
-                  <option value="">自动选择</option>
-                  <option v-for="mode in modes" :key="mode" :value="mode">{{ MODES[mode].name }}</option>
-                </select>
-              </label>
-            </fieldset>
-          </section>
-
-          <section class="form-section">
-            <div class="section-heading"><h3>规避区域</h3><span v-if="areas.length" class="small-count" aria-live="polite">{{ areas.length }} 个</span></div>
-            <div class="area-actions">
-              <button id="draw-avoidance" class="secondary" type="button" :disabled="!available.length || areas.length >= capAreas" @click="startPolygon"><ScanLine :size="16" aria-hidden="true" /> 绘制区域</button>
-              <button class="secondary" type="button" :disabled="!available.length || areas.length >= capAreas" @click="fileInput.click()"><Upload :size="15" aria-hidden="true" /> 导入 GeoJSON</button>
-              <input ref="fileInput" type="file" hidden accept=".geojson,.json,application/geo+json,application/json" @change="importAreas">
-            </div>
-            <p v-if="areaError" class="inline-error" role="alert">{{ areaError }}</p>
-            <div v-for="area in areas" :key="area.key" class="area-row">
-              <details>
-                <summary><Shield :size="15" /> <span>{{ area.name || '规避区' }}</span>
-                  <small :class="{ soft: area.policy === 'PENALIZE' }">{{ area.policy === 'BLOCK' ? '禁止通行' : '增加成本' }}</small></summary>
-                <div class="area-editor">
-                  <label>区域名称<input v-model="area.name" maxlength="80"></label>
-                  <label>规避策略<select v-model="area.policy"><option value="BLOCK">禁止通行</option><option value="PENALIZE">增加成本</option></select></label>
-                  <label v-if="area.policy === 'PENALIZE'">每条相交边的惩罚<input v-model.number="area.penalty" type="number" min="0" max="1000000" step="any"></label>
-                  <div class="checkbox-grid">
-                    <label v-for="mode in TRANSPORT" :key="mode"><input v-model="area.modes" type="checkbox" :value="mode">{{ MODES[mode].name }}</label>
-                  </div>
-                  <p>适用方式留空时，对所有线路生效。</p>
-                </div>
-              </details>
-              <button class="icon-button delete-area" type="button" :aria-label="'删除' + area.name" @click="areas = areas.filter(a => a.key !== area.key)"><Trash2 :size="15" /></button>
-            </div>
-          </section>
-
-          <section class="form-section preferences-section">
-            <div class="section-heading"><h3>规划偏好</h3></div>
-            <div class="field-grid">
-              <label>优化目标<select v-model="objective" :disabled="!available.length"><option v-for="(label, key) in OBJECTIVES" :key="key" :value="key">{{ label }}</option></select></label>
-              <label>返回路线数<select v-model.number="alternatives" :disabled="!available.length"><option v-for="n in 4" :key="n" :value="n">{{ n }} 条</option></select></label>
-            </div>
-            <AdvancedOptions :form="form" :objective="objective" :radii="config?.search.defaultSnapKm" :osm-road="osmRoad" :elevation="elevation" :water="modes.includes('WATER')" :strict-water="strictWater" :disabled="!available.length" />
-          </section>
-        </div>
-        <footer class="sidebar-footer">
-          <button class="secondary reset" type="button" @click="reset"><RotateCcw :size="16" aria-hidden="true" /> 重置</button>
-          <button class="primary" type="submit" :disabled="!ready || loading" :aria-busy="loading">
-            <LoaderCircle v-if="loading" class="loading-icon" :size="18" aria-hidden="true" />
-            <Route v-else :size="18" aria-hidden="true" />
-            {{ loading ? '规划中…' : '规划路线' }}
-            <ArrowRight v-if="!loading" :size="16" aria-hidden="true" />
-          </button>
-        </footer>
-      </form>
-
-      <section id="route-map-workspace" ref="mapRegion" class="right-column" tabindex="-1" aria-label="地图与路线">
+    <main id="route-workspace" class="workspace" :class="{ 'is-demo-mode': demoMode }" tabindex="-1">
+      <section id="route-map-workspace" ref="mapRegion" class="map-workspace" tabindex="-1" aria-label="地图与路线">
         <RouteMap :config="config?.map" :overview="overview" :osm-road="hasOsmRoad" :modes="modes" :stops="mapStops" :areas="areas"
           :sketch="sketch" :interaction="picking" :routes="result?.routes || []" :active="active"
           :fit-version="fitVersion" :selected-segment="selectedSegment" :segment-focus-version="segmentFocusVersion"
+          :panel-open="!demoMode && !panelCollapsed" :demo-mode="demoMode"
           @select="selectRoute" @select-segment="selectSegment"
           @map-click="onMapClick" @finish="finishPolygon" @undo="sketch.pop()" @cancel="cancelMapAction" />
-        <RouteResult :result="result" :stop-names="stopNames" :active="active" :selected-segment="selectedSegment"
-          :error="invalidStop ? '' : error" :loading="loading" @select="selectRoute" @select-segment="selectSegment" @clear-segment="clearSegment" />
       </section>
+
+      <!-- Pure Demo Mode Floating Route Summary -->
+      <aside v-if="demoMode" class="demo-overlay" aria-label="演示摘要">
+        <div v-if="currentRoute" class="demo-summary-card">
+          <div class="demo-summary-head">
+            <div class="demo-route-title">
+              <span class="demo-badge"><Sparkles :size="12" aria-hidden="true" /> 演示视图</span>
+              <strong>{{ demoOriginTitle }}</strong>
+              <ArrowRight :size="15" aria-label="至" role="img" />
+              <strong>{{ demoDestTitle }}</strong>
+            </div>
+            <div class="demo-summary-actions">
+              <div v-if="result.routes.length > 1" class="demo-route-pills" role="group" aria-label="切换演示路线">
+                <button v-for="(_, index) in result.routes" :key="index" type="button"
+                  :aria-pressed="active === index" @click="selectRoute(index)">
+                  {{ index === 0 ? '推荐' : '备选 ' + index }}
+                </button>
+              </div>
+              <button type="button" class="secondary demo-detail-btn" @click="exitDemoTo('result')">查看详情</button>
+            </div>
+          </div>
+          <dl class="demo-metrics">
+            <div><dt><Clock3 :size="13" aria-hidden="true" />用时</dt><dd>{{ duration(currentRoute.metrics.minutes) }}</dd></div>
+            <div><dt><MapPinned :size="13" aria-hidden="true" />距离</dt><dd>{{ count(currentRoute.metrics.km, 1) }} km</dd></div>
+            <div><dt><Wallet :size="13" aria-hidden="true" />费用</dt><dd>{{ demoMoney.format(currentRoute.metrics.price) }}</dd></div>
+            <div><dt><Leaf :size="13" aria-hidden="true" />碳排</dt><dd>{{ count(currentRoute.metrics.carbonKg, 1) }} kg</dd></div>
+          </dl>
+        </div>
+        <div v-else class="demo-empty-pill">
+          <span>纯净演示模式 · 暂无已规划路线</span>
+          <button type="button" class="secondary demo-detail-btn" @click="exitDemoTo('plan')">去规划路线</button>
+        </div>
+      </aside>
+
+      <!-- Collapsed Workbench Floating Pill -->
+      <button v-if="!demoMode && panelCollapsed" type="button" class="workbench-pill" aria-label="展开规划面板" @click="panelCollapsed = false">
+        <PanelLeftOpen :size="16" aria-hidden="true" />
+        <span>展开工作台</span>
+        <span v-if="loading" class="pill-badge is-loading">规划中</span>
+        <span v-else-if="result" class="pill-badge">{{ result.routes.length }} 条路线</span>
+      </button>
+
+      <!-- Left Single Floating Workbench -->
+      <aside v-show="!demoMode && !panelCollapsed" class="workbench" aria-label="路线规划工作台">
+        <header class="workbench-header">
+          <div class="workbench-tabs" role="tablist" aria-label="工作台视图">
+            <button type="button" role="tab" :aria-selected="panelTab === 'plan'" @click="panelTab = 'plan'">
+              规划条件
+            </button>
+            <button type="button" role="tab" :aria-selected="panelTab === 'result'" @click="panelTab = 'result'">
+              <span>规划结果</span>
+              <LoaderCircle v-if="loading" class="loading-icon tab-spin" :size="13" aria-hidden="true" />
+              <span v-else-if="result" class="tab-badge">{{ result.routes.length }}</span>
+              <span v-else-if="error" class="tab-dot-error" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="workbench-header-actions">
+            <a class="icon-button map-jump" href="#route-map-workspace" title="跳至地图" aria-label="跳至地图"><Map :size="16" aria-hidden="true" /></a>
+            <button type="button" class="icon-button collapse-panel-btn" title="收起面板" aria-label="收起面板" @click="panelCollapsed = true">
+              <PanelLeftClose :size="17" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <div v-if="stale && result" class="stale-banner" role="status">
+          <div class="stale-copy">
+            <AlertTriangle :size="14" aria-hidden="true" />
+            <span>条件已变更，地图仍保留上次路线</span>
+          </div>
+          <button type="button" class="stale-refresh" :disabled="!ready || loading" @click="plan(true)">
+            <RefreshCw :size="12" aria-hidden="true" /> 重新规划
+          </button>
+        </div>
+
+        <!-- Tab 1: Planning Form -->
+        <form v-show="panelTab === 'plan'" class="workbench-form" autocomplete="off" @submit.prevent="plan(true)">
+          <div class="sidebar-content">
+            <div v-if="configError" class="inline-error" role="alert">
+              {{ configError }} <button class="text-button" type="button" @click="load">重试</button>
+            </div>
+            <p v-else-if="config && !available.length" class="inline-error">请在后端配置文件中填写路网路径。</p>
+
+            <section class="form-section">
+              <div class="section-heading">
+                <h3>交通方式</h3>
+                <label class="switch-label">
+                  <input type="checkbox" :checked="multimodal" :disabled="available.length < 2" @change="toggleMultimodal">
+                  <span class="switch" aria-hidden="true"></span>允许换乘
+                </label>
+              </div>
+              <div class="mode-options">
+                <button v-for="mode in TRANSPORT" :key="mode" type="button" :disabled="!available.includes(mode)"
+                  :style="{ '--mode-color': MODES[mode].color }"
+                  :aria-pressed="modes.includes(mode)" :title="available.includes(mode) ? undefined : MODES[mode].name + '路网未配置'" @click="toggleMode(mode)">
+                  <component :is="MODES[mode].icon" :size="18" :stroke-width="1.9" aria-hidden="true" />
+                  <span>{{ MODES[mode].name }}</span>
+                </button>
+              </div>
+              <p v-if="available.length > 0 && available.length < TRANSPORT.length" class="mode-note">灰色方式需配置对应路网。</p>
+              <p v-if="modes.includes('AIR') && !demo" class="mode-note">航空按机场间直线规划。</p>
+              <p v-if="openWater && modes.includes('WATER')" class="mode-note">可直接在海面或河面选点，路径会绕开陆地、岛屿和规避区。</p>
+              <p v-if="strictWater && modes.includes('WATER')" class="mode-note">水路沿已标注航道和渡轮线规划。请选择码头或靠近航道的点。</p>
+            </section>
+
+            <section class="form-section">
+              <div class="section-heading">
+                <h3>停靠点 <small v-if="waypointCount" class="stop-count">{{ waypointCount }} 个途经点</small></h3>
+                <div class="heading-tools">
+                  <button v-if="demo || selectedExample.length" type="button" class="text-button example-btn" @click="loadExample">
+                    {{ demo ? '载入示例' : '载入' + MODES[modes[0]].name + '示例' }}
+                  </button>
+                  <button type="button" class="icon-button reverse-route" aria-label="反转行程" title="反转行程"
+                    :disabled="!stops.some(stop => stop.input.trim())" @click="reverseStops"><ArrowDownUp :size="16" aria-hidden="true" /></button>
+                </div>
+              </div>
+              <div class="stop-list">
+                <StopInput v-for="(stop, index) in stops" :key="stop.key" :stop="stop" :index="index" :total="stops.length"
+                  :modes="modes" :disabled="!available.length" :picking="picking === String(stop.key)"
+                  :error="invalidStop?.key === stop.key ? invalidStop.message : ''"
+                  @change="Object.assign(stop, $event)" @locate="stop.location = $event" @pick="selectOnMap(stop.key)" @reorder="moveStop(index, $event)"
+                  @remove="picking === String(stop.key) && cancelPick(); stops.splice(index, 1)" />
+              </div>
+              <button type="button" class="text-button add-point" :disabled="!available.length || stops.length >= capStops" @click="addStop">
+                <Plus :size="15" aria-hidden="true" /> 添加途经点
+              </button>
+              <fieldset v-if="modes.length > 1" class="leg-modes">
+                <legend>分程交通方式</legend>
+                <label v-for="(stop, index) in legStops" :key="stop.key" class="leg-mode">
+                  <span>{{ stopTitle(index, stops.length) }} → {{ stopTitle(index + 1, stops.length) }}</span>
+                  <select v-model="stop.incomingMode">
+                    <option value="">自动选择</option>
+                    <option v-for="mode in modes" :key="mode" :value="mode">{{ MODES[mode].name }}</option>
+                  </select>
+                </label>
+              </fieldset>
+            </section>
+
+            <section class="form-section">
+              <div class="section-heading"><h3>规避区域</h3><span v-if="areas.length" class="small-count" aria-live="polite">{{ areas.length }} 个</span></div>
+              <div class="area-actions">
+                <button id="draw-avoidance" class="secondary" type="button" :disabled="!available.length || areas.length >= capAreas" @click="startPolygon">
+                  <ScanLine :size="15" aria-hidden="true" /> 绘制区域
+                </button>
+                <button class="secondary" type="button" :disabled="!available.length || areas.length >= capAreas" @click="fileInput.click()">
+                  <Upload :size="14" aria-hidden="true" /> 导入 GeoJSON
+                </button>
+                <input ref="fileInput" type="file" hidden accept=".geojson,.json,application/geo+json,application/json" @change="importAreas">
+              </div>
+              <p v-if="areaError" class="inline-error" role="alert">{{ areaError }}</p>
+              <div v-for="area in areas" :key="area.key" class="area-row">
+                <details>
+                  <summary><Shield :size="14" /> <span>{{ area.name || '规避区' }}</span>
+                    <small :class="{ soft: area.policy === 'PENALIZE' }">{{ area.policy === 'BLOCK' ? '禁止通行' : '增加成本' }}</small></summary>
+                  <div class="area-editor">
+                    <label>区域名称<input v-model="area.name" maxlength="80"></label>
+                    <label>规避策略<select v-model="area.policy"><option value="BLOCK">禁止通行</option><option value="PENALIZE">增加成本</option></select></label>
+                    <label v-if="area.policy === 'PENALIZE'">每条相交边的惩罚<input v-model.number="area.penalty" type="number" min="0" max="1000000" step="any"></label>
+                    <div class="checkbox-grid">
+                      <label v-for="mode in TRANSPORT" :key="mode"><input v-model="area.modes" type="checkbox" :value="mode">{{ MODES[mode].name }}</label>
+                    </div>
+                    <p>适用方式留空时，对所有线路生效。</p>
+                  </div>
+                </details>
+                <button class="icon-button delete-area" type="button" :aria-label="'删除' + area.name" @click="areas = areas.filter(a => a.key !== area.key)"><Trash2 :size="15" /></button>
+              </div>
+            </section>
+
+            <section class="form-section preferences-section">
+              <div class="section-heading"><h3>规划偏好</h3></div>
+              <div class="field-grid">
+                <label>优化目标<select v-model="objective" :disabled="!available.length"><option v-for="(label, key) in OBJECTIVES" :key="key" :value="key">{{ label }}</option></select></label>
+                <label>返回路线数<select v-model.number="alternatives" :disabled="!available.length"><option v-for="n in 4" :key="n" :value="n">{{ n }} 条</option></select></label>
+              </div>
+              <div v-if="objective === 'CUSTOM'" class="field-grid custom-weights">
+                <label v-for="[key, label] in customWeightFields" :key="key">权重 · {{ label }}
+                  <input v-model.number="form.weights[key]" type="number" min="0" max="1000000" step="any" :disabled="!available.length">
+                </label>
+              </div>
+              <button type="button" class="advanced-launcher" :disabled="!available.length" @click="advancedOpen = true">
+                <span class="advanced-launcher-main">
+                  <SlidersHorizontal :size="16" aria-hidden="true" />
+                  <span>
+                    <strong>高级设置</strong>
+                    <small>通行限制 · 尺寸载重 · 成本倍率</small>
+                  </span>
+                </span>
+                <span class="advanced-launcher-meta">
+                  <span v-if="advancedCount" class="advanced-badge">已设 {{ advancedCount }} 项</span>
+                  <span v-else class="advanced-default">默认</span>
+                  <ChevronRight :size="15" aria-hidden="true" />
+                </span>
+              </button>
+            </section>
+          </div>
+
+          <footer class="sidebar-footer">
+            <button class="secondary reset" type="button" @click="reset"><RotateCcw :size="15" aria-hidden="true" /> 重置</button>
+            <button class="primary" type="submit" :disabled="!ready || loading" :aria-busy="loading">
+              <LoaderCircle v-if="loading" class="loading-icon" :size="17" aria-hidden="true" />
+              <Route v-else :size="17" aria-hidden="true" />
+              <span>{{ loading ? '规划中…' : (stale && result ? '重新规划' : '规划路线') }}</span>
+              <ArrowRight v-if="!loading" :size="16" aria-hidden="true" />
+            </button>
+          </footer>
+        </form>
+
+        <!-- Tab 2: Route Results -->
+        <div v-show="panelTab === 'result'" class="workbench-results">
+          <RouteResult :result="result" :stop-names="displayedStopNames" :active="active" :selected-segment="selectedSegment"
+            :error="invalidStop ? '' : error" :loading="loading" :stale="stale"
+            @select="selectRoute" @select-segment="selectSegment" @clear-segment="clearSegment" @go-plan="panelTab = 'plan'" />
+        </div>
+      </aside>
     </main>
+
+    <AdvancedOptions :open="advancedOpen" :form="form" :objective="objective" :radii="config?.search.defaultSnapKm"
+      :osm-road="osmRoad" :elevation="elevation" :water="modes.includes('WATER')" :strict-water="strictWater"
+      :disabled="!available.length" @close="advancedOpen = false" @reset-advanced="resetAdvanced" />
   </div>
 </template>

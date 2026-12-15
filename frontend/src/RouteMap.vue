@@ -10,6 +10,7 @@ const props = defineProps({
   config: Object, overview: Object, osmRoad: Boolean, modes: Array, stops: Array, areas: Array, sketch: Array,
   interaction: String, routes: Array, active: Number, fitVersion: Number,
   selectedSegment: Number, segmentFocusVersion: Number,
+  panelOpen: Boolean, demoMode: Boolean,
 })
 const emit = defineEmits(['map-click', 'finish', 'undo', 'cancel', 'select', 'select-segment'])
 const container = ref()
@@ -29,6 +30,7 @@ const legendOpen = ref(typeof window !== 'undefined' ? window.innerWidth > 600 :
 const failedTiles = new Map()
 let map, base, overlay, grid, demo, route, hits, markers, polygons, resize, overlayRequest
 let waterLayer, waterRequest, waterQuery = ''
+let flowLayer, flowRenderer, arrowsLayer
 let routeEntries = []
 const showTransferKey = computed(() => transferNodes(props.routes[props.active]).length > 0)
 const toLatLng = p => [p.lat, p.lon]
@@ -46,22 +48,35 @@ onMounted(() => {
   map.createPane('water').style.zIndex = 345
   map.createPane('regions').style.zIndex = 370
   map.createPane('routes').style.zIndex = 430
+  map.createPane('routeFlow').style.zIndex = 435
+  map.createPane('routeFlow').style.pointerEvents = 'none'
   map.createPane('routeHits').style.zIndex = 440
+  map.createPane('routeArrows').style.zIndex = 445
+  map.createPane('routeArrows').style.pointerEvents = 'none'
+
+  flowRenderer = L.svg({ pane: 'routeFlow', padding: 0.5 })
   grid = L.layerGroup().addTo(map)
   demo = L.layerGroup().addTo(map)
   waterLayer = L.geoJSON(null, { pane: 'water', interactive: false,
     style: { fillColor: '#9fcde9', color: '#6198bd', weight: 0.9, fillOpacity: 0.79 } }).addTo(map)
   polygons = L.layerGroup().addTo(map)
   route = L.layerGroup().addTo(map)
+  flowLayer = L.layerGroup().addTo(map)
   hits = L.layerGroup().addTo(map)
+  arrowsLayer = L.layerGroup().addTo(map)
   markers = L.layerGroup().addTo(map)
+
   L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 110 }).addTo(map)
   map.on('moveend', () => {
     drawGrid()
     updateTileWarning()
     updateWaterLayer()
+    updateRouteArrows()
   })
-  map.on('zoomend', () => { zoomLevel.value = map.getZoom() })
+  map.on('zoomend', () => {
+    zoomLevel.value = map.getZoom()
+    updateRouteArrows()
+  })
   map.on('mousemove', ({ latlng }) => {
     const point = latlng.wrap()
     const lon = Math.abs(point.lng).toFixed(4) + '° ' + (point.lng < 0 ? 'W' : 'E')
@@ -267,7 +282,6 @@ function drawReferenceLayers() {
     else L.polyline(points, style).addTo(polygons)
     for (const point of points) L.circleMarker(point, { ...style, dashArray: null, fillOpacity: 1, radius: 4 }).addTo(polygons)
   }
-
 }
 
 function drawRoutes() {
@@ -309,9 +323,113 @@ function updateRouteStyles() {
     const active = entry.routeIndex === props.active
     const focused = active && entry.segmentIndex === props.selectedSegment
     const inspecting = active && props.selectedSegment != null && !focused
-    entry.halo.setStyle({ weight: focused ? 8 : active ? 6 : 4, opacity: active ? .9 : .3 }).bringToFront()
-    entry.line.setStyle({ weight: focused ? 6 : active ? 4 : 2.5, opacity: focused ? 1 : inspecting ? .5 : active ? .95 : .28 }).bringToFront()
+    entry.halo.setStyle({ weight: focused ? 8 : active ? 6 : 4, opacity: active ? .92 : .3 }).bringToFront()
+    entry.line.setStyle({ weight: focused ? 6 : active ? 4 : 2.5, opacity: focused ? 1 : inspecting ? .45 : active ? .95 : .25 }).bringToFront()
     entry.hit.bringToFront()
+  }
+  updateRouteFlow()
+  updateRouteArrows()
+}
+
+function updateRouteFlow() {
+  if (!map || !flowLayer) return
+  flowLayer.clearLayers()
+  const selected = props.routes[props.active]
+  if (!selected) return
+  const inspecting = props.selectedSegment != null
+  ;(selected.segments || []).forEach((segment, segmentIndex) => {
+    if (segment.mode === 'TRANSFER') return
+    const focused = segmentIndex === props.selectedSegment
+    if (inspecting && !focused) return
+    for (const path of segmentPaths(segment)) {
+      const points = path.map(toLatLng)
+      L.polyline(points, {
+        pane: 'routeFlow',
+        renderer: flowRenderer,
+        color: '#ffffff',
+        weight: focused ? 2.8 : 2.1,
+        opacity: focused ? 0.72 : 0.56,
+        dashArray: '8 24',
+        lineCap: 'round',
+        interactive: false,
+        className: 'route-flow-pulse',
+      }).addTo(flowLayer)
+    }
+  })
+}
+
+function updateRouteArrows() {
+  if (!map || !arrowsLayer) return
+  arrowsLayer.clearLayers()
+  const selected = props.routes[props.active]
+  if (!selected) return
+  const size = map.getSize()
+  if (size.x <= 0 || size.y <= 0) return
+
+  const inspecting = props.selectedSegment != null
+  let totalArrows = 0
+  const maxArrows = 28
+
+  for (let segmentIndex = 0; segmentIndex < (selected.segments || []).length; segmentIndex++) {
+    if (totalArrows >= maxArrows) break
+    const segment = selected.segments[segmentIndex]
+    if (segment.mode === 'TRANSFER') continue
+    if (inspecting && segmentIndex !== props.selectedSegment) continue
+
+    const style = modeStyle(segment.mode)
+    for (const path of segmentPaths(segment)) {
+      if (totalArrows >= maxArrows) break
+      const screenPts = path.map(p => map.latLngToContainerPoint(toLatLng(p)))
+      let totalPx = 0
+      const segLengths = []
+      for (let i = 1; i < screenPts.length; i++) {
+        const len = screenPts[i - 1].distanceTo(screenPts[i])
+        segLengths.push(len)
+        totalPx += len
+      }
+      if (totalPx < 44) continue
+
+      const targets = []
+      if (totalPx < 145) {
+        targets.push(totalPx / 2)
+      } else {
+        const spacing = 148
+        for (let d = 74; d <= totalPx - 42; d += spacing) targets.push(d)
+      }
+
+      let targetIdx = 0
+      let accum = 0
+      for (let i = 0; i < segLengths.length && targetIdx < targets.length; i++) {
+        const segLen = segLengths[i]
+        const startAccum = accum
+        accum += segLen
+        if (segLen < 1) continue
+        const p0 = screenPts[i], p1 = screenPts[i + 1]
+        const deg = Math.atan2(p1.y - p0.y, p1.x - p0.x) * (180 / Math.PI)
+
+        while (targetIdx < targets.length && targets[targetIdx] <= accum) {
+          const t = (targets[targetIdx] - startAccum) / segLen
+          const cx = p0.x + (p1.x - p0.x) * t
+          const cy = p0.y + (p1.y - p0.y) * t
+          targetIdx++
+          if (cx < -10 || cx > size.x + 10 || cy < -10 || cy > size.y + 10) continue
+          if (totalArrows >= maxArrows) break
+          const latlng = map.containerPointToLatLng([cx, cy])
+          L.marker(latlng, {
+            pane: 'routeArrows',
+            interactive: false,
+            keyboard: false,
+            icon: L.divIcon({
+              className: 'route-arrow-marker',
+              html: `<svg viewBox="0 0 18 18" width="16" height="16" style="transform: rotate(${deg.toFixed(1)}deg)" aria-hidden="true"><path d="M6 4l6 5-6 5" fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.96"/><path d="M6 4l6 5-6 5" fill="none" stroke="${style.color}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+              iconSize: [16, 16],
+              iconAnchor: [8, 8],
+            }),
+          }).addTo(arrowsLayer)
+          totalArrows++
+        }
+      }
+    }
   }
 }
 
@@ -411,12 +529,22 @@ function fitSegment() {
 
 function fitPoints(points) {
   map.invalidateSize({ pan: false })
-  const compact = map.getSize().x < 500
+  const size = map.getSize()
+  const compact = size.x < 680 || window.matchMedia('(max-width: 820px)').matches
+  const workbench = !compact && props.panelOpen ? document.querySelector('.workbench') : null
+  const leftClearance = workbench && workbench.offsetWidth > 0 && workbench.offsetWidth < size.x * 0.55
+    ? workbench.offsetWidth + 36
+    : compact ? 28 : 56
+  const topClearance = props.demoMode && !compact ? 128 : 64
   const legend = container.value.parentElement.querySelector('.map-legend')
+  const rightClearance = compact ? 44 : Math.max(82, (legend?.offsetWidth || 0) + 32)
+  const bottomClearance = compact
+    ? Math.min((legend?.offsetHeight || 0) + 42, size.y * 0.32)
+    : 52
+
   map.fitBounds(L.latLngBounds(points.map(toLatLng)), {
-    paddingTopLeft: compact ? [25, 68] : [48, 68],
-    paddingBottomRight: compact ? [50, Math.min((legend?.offsetHeight || 0) + 40, map.getSize().y * .32)]
-      : [Math.max(74, (legend?.offsetWidth || 0) + 24), 40],
+    paddingTopLeft: [leftClearance, topClearance],
+    paddingBottomRight: [rightClearance, bottomClearance],
     maxZoom: 12, animate: false,
   })
 }
@@ -438,7 +566,7 @@ function fit() {
 </script>
 
 <template>
-  <div class="map-stage" :class="{ 'map-selecting': interaction }">
+  <div class="map-stage" :class="{ 'map-selecting': interaction, 'has-left-panel': panelOpen && !demoMode }">
     <div ref="container" class="leaflet-host" role="region" aria-label="路线与规避区地图"></div>
     <div class="map-tools" role="group" aria-label="地图操作">
       <button type="button" aria-label="放大地图" title="放大" :disabled="config && zoomLevel >= config.maxZoom" @click="map?.zoomIn()"><Plus :size="18" aria-hidden="true" /></button>
